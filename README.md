@@ -7,6 +7,20 @@ This is the official Wails React-TS template.
 You can configure the project by editing `wails.json`. More information about the project settings can be found
 here: https://wails.io/docs/reference/project-config
 
+## Emulator readers
+
+Select a reader, then choose a fact provider for the game. FactFinder remembers the reader on this computer. It retries automatically if the emulator or device disconnects.
+
+| Reader | Local connection | Setup |
+| --- | --- | --- |
+| RetroArch | UDP 55355 | Enable Network Commands and load a game with a core that exposes its memory. |
+| NWA | TCP 48879 | Start the emulator's NWA server. The status shows the emulator name and version when available. |
+| QUsb2Snes | WebSocket 23074 | Start QUsb2Snes and connect a device. FactFinder attaches to the first device listed and shows its name. |
+
+Emulator watches display integers in hexadecimal. Use bank-relative addresses in the provider. FactFinder keeps banks separate, including WRAM and SRAM at the same offset.
+
+The State and Watches tables refresh up to 30 times per second. Lua still runs on every successful sample at the provider's `ReadInterval`. Partial reads are discarded and stale rows clear when the connection is lost.
+
 ## Linux process reader
 
 Select **Linux/Proton/Wine** and a process provider. Each provider belongs in its own directory under `~/.config/FactFinder/Providers/` with `readplan.yml` and `factbuilder.lua`.
