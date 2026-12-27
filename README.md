@@ -33,7 +33,7 @@ Steam starts FactFinder and the game together. Select the reader and provider in
 
 Inventory watches use player slot 1 and its shared party data. Lua resolves shared, individual, infinite and disabled lives into `state.lives`. `state.currentPotion` names the held potion. Vendor coins are the shared collectibles that discount shop prices. `classUpgrades` lists active upgrade IDs.
 
-For the current floor, `wallSwitches`, `floorSwitches` and `bossLockButtons` list object IDs and their states. Lua reports active and total counts for each group. The three numbered locks use the floor's seals and the indicators by the boss door. `state.bossDoorLocked` is a boolean when the door button or seals establish its status, and `"Unknown"` when the loaded objects are insufficient. These watches do not trigger splits.
+For the current floor, `wallSwitches`, `floorSwitches` and `bossLockButtons` list object IDs and their states. Lua reports active and total counts for each group. The three numbered locks use the floor's seals and the indicators by the boss door. `state.bossDoorLocked` is a boolean when the door button or seals establish its status, and `"Unknown"` when the loaded objects are insufficient. Each numbered lock triggers one split per act when it changes from locked to unlocked on the same floor during a run. Already-open locks and duplicate door indicators do not trigger extra splits.
 
 Two optional formats extend `String` watches for 32-bit Wine Mono. Both require `PointerSize: 4` and a pointer chain ending at the collection or tree object.
 
@@ -43,7 +43,7 @@ Two optional formats extend `String` watches for 32-bit Wine Mono. Both require 
 Run the optional Hammerwatch replay from the FactFinder repository with the providers repository alongside it.
 
 ```sh
-HAMMERWATCH_PROVIDER="../OpenSplit-FactFinderProviders/Hannerwatch/PC/Any%" go test -race ./...
+HAMMERWATCH_PROVIDER="$PWD/../OpenSplit-FactFinderProviders/Hammerwatch/PC/Any% (Proton)" go test -race ./...
 ```
 
 ## Live Development
