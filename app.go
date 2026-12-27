@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -41,12 +42,10 @@ type App struct {
 
 	Ready            bool
 	factFinderFolder string
-	state            [][]string
 	osConnectionCh   chan bool
 
 	readPlan     *emulator.ReadPlan
 	memoryReader emulator.MemoryReader
-	values       []emulator.Value
 
 	processingEngine *processing.Engine
 
@@ -74,14 +73,12 @@ func NewApp(
 		qusb2snes:          qusb2snesClient,
 		linuxProcessClient: linuxProcessClient,
 
-		// default client
-		memoryReader: retroarchClient,
-
 		processingEngine: processingEngine,
 		osConnectionCh:   osConnectionCh,
 	}
 }
 
+// The webview selects its saved reader once its event handlers are ready.
 func (a *App) SetEmulatorClient(client string) error {
 	log.Info("switching emulator -> %s", client)
 
@@ -132,10 +129,6 @@ func (a *App) startup(ctx context.Context) {
 			runtime.EventsEmit(a.ctx, "opensplit:connection", s)
 		}
 	}()
-
-	a.switchMu.Lock()
-	defer a.switchMu.Unlock()
-	a.startWorker()
 }
 
 func (a *App) shutdown(context.Context) {
@@ -159,7 +152,9 @@ func (a *App) startWorker() {
 	a.emulatorCancel = cancel
 	reader := a.memoryReader
 	a.emulatorWG.Go(func() {
-		a.poll(ctx, reader)
+		a.poll(ctx, reader, func(event string, payload any) {
+			runtime.EventsEmit(a.ctx, event, payload)
+		})
 	})
 }
 
@@ -217,13 +212,9 @@ func (a *App) SetReadPlan(path string) error {
 	return nil
 }
 
-func (a *App) sendState() {
-	runtime.EventsEmit(a.ctx, "emulator:state", a.state)
-}
-
-func (a *App) sendValues(base int) {
-	out := make([][]string, len(a.values))
-	for i, v := range a.values {
+func displayValues(values []emulator.Value, base int) [][]string {
+	out := make([][]string, len(values))
+	for i, v := range values {
 		stringKey := v.Name
 		stringVal := ""
 		switch v.Type {
@@ -248,13 +239,27 @@ func (a *App) sendValues(base int) {
 		}
 	}
 
-	runtime.EventsEmit(a.ctx, "emulator:values", out)
+	return out
 }
 
-func (a *App) poll(ctx context.Context, reader emulator.MemoryReader) {
+func (a *App) poll(ctx context.Context, reader emulator.MemoryReader, emit func(string, any)) {
+	const displayInterval = time.Second / 30
+	var nextDisplay time.Time
+	var shownState [][]string
+	var shownValues []emulator.Value
+
+	clearDisplay := func() {
+		if shownValues != nil || shownState != nil {
+			emit("emulator:values", [][]string{})
+			emit("emulator:state", [][]string{})
+			shownValues, shownState = nil, nil
+		}
+		nextDisplay = time.Time{}
+	}
+	defer clearDisplay()
 	var active *emulator.ReadPlan
 	var compiled *emulator.CompiledReadPlan
-	linux, isProcess := reader.(*linuxmem.Client)
+	_, isProcess := reader.(*linuxmem.Client)
 	base := 16
 	if isProcess {
 		base = 10
@@ -263,7 +268,10 @@ func (a *App) poll(ctx context.Context, reader emulator.MemoryReader) {
 	report := func(status emulator.ConnectionStatus, message string) {
 		state := ConnectionState{ConnectionStatus: status, Message: message}
 		if state != last {
-			runtime.EventsEmit(a.ctx, "emulator:connection", state)
+			if status != emulator.Connected {
+				clearDisplay()
+			}
+			emit("emulator:connection", state)
 			last = state
 		}
 	}
@@ -281,6 +289,7 @@ func (a *App) poll(ctx context.Context, reader emulator.MemoryReader) {
 		plan := a.readPlan
 		a.m.RUnlock()
 		if plan != active {
+			clearDisplay()
 			// Process discovery needs the plan before the first connection.
 			compiled = reader.CompileReadPlan(plan)
 			active = plan
@@ -292,26 +301,34 @@ func (a *App) poll(ctx context.Context, reader emulator.MemoryReader) {
 			continue
 		}
 		if reader.EmulatorConnected() != emulator.Connected && reader.ConnectEmulator() != emulator.Connected {
-			message := "Looking for emulator"
-			if isProcess {
-				message = linux.StatusMessage()
-			}
-			report(emulator.Reconnecting, message)
+			report(emulator.Reconnecting, reader.StatusMessage())
 			timer.Reset(time.Second)
 			continue
 		}
 		if plan == nil {
-			report(emulator.WaitingForGame, "Select a Fact Provider")
+			report(emulator.WaitingForGame, reader.StatusMessage()+" · Select a Fact Provider")
 			timer.Reset(250 * time.Millisecond)
 			continue
 		}
 		timer.Reset(time.Duration(plan.ReadInterval) * time.Millisecond)
 		values, err := reader.GetValues(compiled)
+		if ctx.Err() != nil {
+			// Discard a sample that arrived while switching readers.
+			return
+		}
 		if err != nil {
-			if errors.Is(err, emulator.ErrGameNotLoaded) {
-				report(emulator.WaitingForGame, "Game not loaded")
+			if reader.EmulatorConnected() != emulator.Connected {
+				report(emulator.Reconnecting, err.Error())
+				timer.Reset(time.Second)
 			} else {
-				report(emulator.WaitingForGame, err.Error())
+				message := err.Error()
+				if errors.Is(err, emulator.ErrGameNotLoaded) {
+					message = "Memory unavailable. Load a game and check the provider."
+				}
+				report(emulator.WaitingForGame, message)
+				if !isProcess {
+					timer.Reset(250 * time.Millisecond)
+				}
 			}
 			continue
 		}
@@ -322,22 +339,36 @@ func (a *App) poll(ctx context.Context, reader emulator.MemoryReader) {
 			a.m.Unlock()
 			continue
 		}
+		// Run every Lua tick, even when nothing visible has changed.
 		err = a.processingEngine.ProcessValues(values)
-		if err == nil {
-			a.state = a.processingEngine.GetState()
-			a.values = values
+		now := time.Now()
+		refresh := !now.Before(nextDisplay)
+		var state [][]string
+		if err == nil && refresh {
+			state = a.processingEngine.GetState()
 		}
 		a.m.Unlock()
 		if err != nil {
-			log.Error("processing engine error: %v", err)
+			report(emulator.WaitingForGame, err.Error())
+			timer.Reset(250 * time.Millisecond)
 			continue
 		}
+		if !refresh {
+			continue
+		}
+		nextDisplay = now.Add(displayInterval)
 		if isProcess {
 			report(emulator.Connected, "Connected to "+plan.ProcessName)
 		} else {
-			report(emulator.Connected, "Emulator connected")
+			report(emulator.Connected, reader.StatusMessage())
 		}
-		a.sendState()
-		a.sendValues(base)
+		if !slices.EqualFunc(state, shownState, slices.Equal[[]string]) {
+			emit("emulator:state", state)
+			shownState = state
+		}
+		if !slices.Equal(values, shownValues) {
+			emit("emulator:values", displayValues(values, base))
+			shownValues = values
+		}
 	}
 }
