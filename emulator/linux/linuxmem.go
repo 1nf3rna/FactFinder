@@ -1,188 +1,153 @@
 package linuxmem
 
 import (
-	"FactFinder/logger"
+	"bytes"
+	"debug/elf"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 )
 
-var moduleLog = logger.Module("emulator/linux/linuxmem").SetLevel(logger.DebugLevel)
+// Match the executable, never a later argument to Steam, Proton or a shell.
+func matchesProcess(name, comm string, cmdline []byte) bool {
+	if name == "" {
+		return false
+	}
+	if strings.EqualFold(name, strings.TrimSpace(comm)) {
+		return true
+	}
+	args := bytes.SplitN(cmdline, []byte{0}, 3)
+	basename := func(arg []byte) string {
+		return filepath.Base(strings.ReplaceAll(strings.Trim(string(arg), `"`), `\`, "/"))
+	}
+	exe := basename(args[0])
+	if strings.EqualFold(exe, name) {
+		return true
+	}
+	switch strings.ToLower(exe) {
+	case "wine", "wine64", "wine-preloader", "wine64-preloader":
+		return len(args) > 1 && strings.EqualFold(basename(args[1]), name)
+	}
+	return false
+}
+
+func findGamePID(name string) (int, error) {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return 0, err
+	}
+	for _, e := range entries {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil {
+			continue
+		}
+		dir := filepath.Join("/proc", e.Name())
+		comm, err := os.ReadFile(filepath.Join(dir, "comm"))
+		if err != nil {
+			continue
+		}
+		args, err := os.ReadFile(filepath.Join(dir, "cmdline"))
+		if err == nil && len(args) > 0 && matchesProcess(name, string(comm), args) {
+			return pid, nil
+		}
+	}
+	return 0, fmt.Errorf("process %q not found", name)
+}
+
+func pointerSize(dir string) (int, error) {
+	exe, err := elf.Open(filepath.Join(dir, "exe"))
+	if err != nil {
+		return 0, err
+	}
+	defer exe.Close()
+	if exe.Class == elf.ELFCLASS32 {
+		return 4, nil
+	}
+	return 8, nil
+}
 
 type MemoryMap struct {
-	Start uint64
-	End   uint64
-	Perms string
-	Path  string
+	Start, End  uint64
+	Perms, Path string
 }
 
-func findGamePID(name string) (*int, error) {
-	moduleLog.Debug(
-		"searching for process %q",
-		name,
-	)
-	if pid, err := findPIDByName(name); err == nil {
-		moduleLog.Info(
-			"found native process %q pid=%d",
-			name,
-			*pid,
-		)
-		return pid, nil
+func parseMaps(data string) []MemoryMap {
+	var maps []MemoryMap
+	for line := range strings.SplitSeq(data, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 5 {
+			continue
+		}
+		a, b, _ := strings.Cut(fields[0], "-")
+		start, err1 := strconv.ParseUint(a, 16, 64)
+		end, err2 := strconv.ParseUint(b, 16, 64)
+		if err1 != nil || err2 != nil || end <= start {
+			continue
+		}
+		path := strings.TrimSuffix(strings.Join(fields[5:], " "), " (deleted)")
+		maps = append(maps, MemoryMap{start, end, fields[1], path})
 	}
-
-	pid, err := findWinePID(name)
-	if err != nil {
-		return nil, err
-	}
-
-	moduleLog.Info(
-		"attached to pid=%d process=%q",
-		pid,
-		name,
-	)
-	// return findWinePID(name)
-	return pid, nil
+	return maps
 }
 
-func findPIDByName(name string) (*int, error) {
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return nil, err
-	}
-
-	for _, e := range entries {
-		pid, err := strconv.Atoi(e.Name())
-		if err != nil {
-			continue
-		}
-
-		comm, err := os.ReadFile(
-			filepath.Join("/proc", e.Name(), "comm"),
-		)
-		if err != nil {
-			continue
-		}
-
-		if strings.EqualFold(
-			strings.TrimSpace(string(comm)),
-			name,
-		) {
-			return &pid, nil
+func moduleBase(maps []MemoryMap, name string) (uint64, error) {
+	for _, m := range maps {
+		if m.Path != "" && strings.EqualFold(filepath.Base(m.Path), name) {
+			return m.Start, nil
 		}
 	}
-
-	return nil, fmt.Errorf(
-		"process %q not found",
-		name,
-	)
+	return 0, fmt.Errorf("module %q not mapped", name)
 }
 
-func findWinePID(exe string) (*int, error) {
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return nil, err
-	}
+const chunkSize = 64 * 1024
 
-	var bestPID int
-
-	for _, e := range entries {
-		pid, err := strconv.Atoi(e.Name())
+// Include anonymous executable maps: Wine Mono generates code at runtime.
+func scanPattern(mem io.ReaderAt, maps []MemoryMap, pattern string) (uint64, error) {
+	fields := strings.Fields(pattern)
+	var fixed []int
+	pat := make([]byte, len(fields))
+	for i, s := range fields {
+		if s == "?" || s == "??" {
+			continue
+		}
+		b, err := strconv.ParseUint(s, 16, 8)
 		if err != nil {
-			continue
+			return 0, fmt.Errorf("invalid signature byte %q", s)
 		}
-
-		data, err := os.ReadFile(
-			filepath.Join("/proc", e.Name(), "cmdline"),
-		)
-		if err != nil {
-			continue
-		}
-
-		cmdline := strings.ReplaceAll(
-			string(data),
-			"\x00",
-			" ",
-		)
-
-		lower := strings.ToLower(cmdline)
-		target := strings.ToLower(exe)
-
-		if !strings.Contains(lower, target) {
-			continue
-		}
-
-		// Prefer actual Wine executable processes:
-		// Z:\foo\bar.exe
-		// C:\foo\bar.exe
-		// S:\foo\bar.exe
-		if strings.HasPrefix(cmdline, "Z:\\") ||
-			strings.HasPrefix(cmdline, "C:\\") ||
-			strings.HasPrefix(cmdline, "S:\\") {
-
-			moduleLog.Info(
-				"selected wine game process pid=%d cmdline=%q",
-				pid,
-				cmdline,
-			)
-
-			return &pid, nil
-		}
-
-		bestPID = pid
+		pat[i] = byte(b)
+		fixed = append(fixed, i)
 	}
-
-	if bestPID != 0 {
-		return &bestPID, nil
+	if len(fixed) == 0 {
+		return 0, fmt.Errorf("signature needs a fixed byte")
 	}
-
-	return nil, fmt.Errorf(
-		"wine process %q not found",
-		exe,
-	)
-}
-
-type patternByte struct {
-	value byte
-	mask  bool
-}
-
-func parsePattern(
-	s string,
-) ([]patternByte, error) {
-
-	fields := strings.Fields(s)
-
-	out := make(
-		[]patternByte,
-		0,
-		len(fields),
-	)
-
-	for _, f := range fields {
-
-		if f == "?" || f == "??" {
-			out = append(out,
-				patternByte{},
-			)
+	anchor := fixed[0]
+	buf := make([]byte, chunkSize+len(pat)-1)
+	for _, m := range maps {
+		if !strings.HasPrefix(m.Perms, "r") || !strings.Contains(m.Perms, "x") {
 			continue
 		}
-
-		v, err := strconv.ParseUint(
-			f,
-			16,
-			8,
-		)
-		if err != nil {
-			return nil, err
+		for addr := m.Start; addr < m.End; addr += chunkSize {
+			// Overlap reads so a signature spanning a chunk boundary is visible.
+			n, _ := mem.ReadAt(buf[:min(uint64(len(buf)), m.End-addr)], int64(addr))
+			for i := 0; i <= n-len(pat); i++ {
+				if buf[i+anchor] != pat[anchor] {
+					continue
+				}
+				matched := true
+				for _, j := range fixed[1:] {
+					if buf[i+j] != pat[j] {
+						matched = false
+						break
+					}
+				}
+				if matched {
+					return addr + uint64(i), nil
+				}
+			}
 		}
-
-		out = append(out, patternByte{
-			value: byte(v),
-			mask:  true,
-		})
 	}
-
-	return out, nil
+	return 0, fmt.Errorf("signature not found")
 }
