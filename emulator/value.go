@@ -2,6 +2,7 @@ package emulator
 
 import (
 	"encoding/binary"
+	"math"
 	"math/bits"
 )
 
@@ -51,6 +52,10 @@ func DecodeValue(readSpec ReadSpec, raw []byte) *Value {
 	case U8, U16, U32, U64:
 		val.Unsigned = u
 
+	case F32:
+		val.Float32 = math.Float32frombits(uint32(u))
+	case F64:
+		val.Float64 = math.Float64frombits(u)
 	case Bool:
 		val.Bool = u != 0
 
