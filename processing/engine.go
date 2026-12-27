@@ -76,19 +76,20 @@ func (e *Engine) OpenSplitConnected() bool {
 
 func (e *Engine) LoadFile(path string, plan *emulator.ReadPlan) error {
 	L := lua.NewState()
-	e.L = L
 
 	for _, spec := range plan.Watches {
-		if spec.Type == emulator.Bool {
-			e.L.SetGlobal(spec.Name, lua.LBool(false))
-			e.L.SetGlobal(spec.Name+"_last", lua.LBool(false))
-		} else {
-			e.L.SetGlobal(spec.Name, lua.LNumber(0))
-			e.L.SetGlobal(spec.Name+"_last", lua.LNumber(0))
+		var initial lua.LValue = lua.LNumber(0)
+		switch spec.Type {
+		case emulator.Bool:
+			initial = lua.LBool(false)
+		case emulator.String:
+			initial = lua.LString("")
 		}
+		L.SetGlobal(spec.Name, initial)
+		L.SetGlobal(spec.Name+"_last", initial)
 	}
 
-	e.L.SetGlobal("split", e.L.NewFunction(func(L *lua.LState) int {
+	L.SetGlobal("split", L.NewFunction(func(L *lua.LState) int {
 		packet := buildRCPacket(command.SPLIT, false)
 
 		e.m.Lock()
@@ -104,7 +105,7 @@ func (e *Engine) LoadFile(path string, plan *emulator.ReadPlan) error {
 		return 0
 	}))
 
-	e.L.SetGlobal("reset", e.L.NewFunction(func(L *lua.LState) int {
+	L.SetGlobal("reset", L.NewFunction(func(L *lua.LState) int {
 		packet := buildRCPacket(command.RESET, false)
 
 		e.m.Lock()
@@ -120,7 +121,7 @@ func (e *Engine) LoadFile(path string, plan *emulator.ReadPlan) error {
 		return 0
 	}))
 
-	e.L.SetGlobal("pause", e.L.NewFunction(func(L *lua.LState) int {
+	L.SetGlobal("pause", L.NewFunction(func(L *lua.LState) int {
 		packet := buildRCPacket(command.PAUSE, false)
 
 		e.m.Lock()
@@ -136,17 +137,23 @@ func (e *Engine) LoadFile(path string, plan *emulator.ReadPlan) error {
 		return 0
 	}))
 
-	if err := e.L.DoFile(path); err != nil {
+	if err := L.DoFile(path); err != nil {
+		L.Close()
 		return fmt.Errorf("lua load error: %w", err)
 	}
 
-	fn := e.L.GetGlobal("onTick")
+	fn := L.GetGlobal("onTick")
 	if fn.Type() != lua.LTFunction {
-		log.Warn("onTick function not found in lua script")
-	} else {
-		e.tickFunc = fn.(*lua.LFunction)
+		L.Close()
+		return fmt.Errorf("onTick function not found in lua script")
 	}
+	e.tickFunc = fn.(*lua.LFunction)
 
+	if e.L != nil {
+		e.L.Close()
+	}
+	e.L = L
+	e.values = make(map[string]emulator.Value)
 	return nil
 }
 
@@ -194,6 +201,9 @@ func (e *Engine) ProcessValues(values []emulator.Value) error {
 		case emulator.F32:
 			e.L.SetGlobal(name+"_last", lua.LNumber(e.values[name].Float32))
 			e.L.SetGlobal(name, lua.LNumber(newValue.Float32))
+		case emulator.F64:
+			e.L.SetGlobal(name+"_last", lua.LNumber(e.values[name].Float64))
+			e.L.SetGlobal(name, lua.LNumber(newValue.Float64))
 		case emulator.String:
 			e.L.SetGlobal(name+"_last", lua.LString(e.values[name].String))
 			e.L.SetGlobal(name, lua.LString(newValue.String))
