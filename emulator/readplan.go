@@ -140,7 +140,31 @@ const (
 	Edge    Signal = "edge"
 )
 
+// MonoList reads one managed string reference per inline List<T> element.
+type MonoList struct {
+	Stride HexInt `yaml:"stride"`
+	Field  HexInt `yaml:"field"`
+}
+
+// MonoTree describes the classes and offsets of a tree whose leaves hold
+// List<T> references. Each matching object has an ID and a managed state string.
+type MonoTree struct {
+	ClassName HexInt `yaml:"className"`
+	Branch    string `yaml:"branch"`
+	Children  HexInt `yaml:"children"`
+	Leaf      string `yaml:"leaf"`
+	Items     HexInt `yaml:"items"`
+	Object    string `yaml:"object"`
+	Producer  HexInt `yaml:"producer"`
+	Name      HexInt `yaml:"name"`
+	ID        HexInt `yaml:"id"`
+	State     HexInt `yaml:"state"`
+}
+
 type ReadSpec struct {
+	MonoList     *MonoList         `yaml:"monoList,omitempty"`
+	MonoTree     *MonoTree         `yaml:"monoTree,omitempty"`
+	ObjectNames  []string          `yaml:"objectNames,omitempty"`
 	Module       string            `yaml:"module,omitempty"`
 	When         map[string]string `yaml:"when,omitempty"`
 	Name         string            `yaml:"name"`
@@ -230,6 +254,18 @@ func NewReadPlan(reader io.Reader) (*ReadPlan, error) {
 			for name := range w.When {
 				if seen[name] != String {
 					return nil, fmt.Errorf("watch %q condition requires an earlier String watch %q", w.Name, name)
+				}
+			}
+			if w.MonoList != nil || w.MonoTree != nil || len(w.ObjectNames) > 0 {
+				if rp.PointerSize != 4 || w.Type != String || w.StringLength != 0 {
+					return nil, fmt.Errorf("watch %q requires String and PointerSize 4 for Mono collections", w.Name)
+				}
+				if l := w.MonoList; l != nil {
+					if w.MonoTree != nil || len(w.ObjectNames) > 0 || l.Stride < 4 || l.Stride > 4096 || l.Field < 0 || l.Field > l.Stride-4 {
+						return nil, fmt.Errorf("invalid monoList for %q", w.Name)
+					}
+				} else if t := w.MonoTree; t == nil || t.Branch == "" || t.Leaf == "" || t.Object == "" || len(w.ObjectNames) == 0 {
+					return nil, fmt.Errorf("incomplete monoTree for %q", w.Name)
 				}
 			}
 			seen[w.Name] = w.Type
