@@ -158,11 +158,9 @@ func (a *App) startWorker() {
 	ctx, cancel := context.WithCancel(context.Background())
 	a.emulatorCancel = cancel
 	reader := a.memoryReader
-	a.emulatorWG.Add(1)
-	go func() {
-		defer a.emulatorWG.Done()
+	a.emulatorWG.Go(func() {
 		a.poll(ctx, reader)
-	}()
+	})
 }
 
 func (a *App) GetFactProviders() ([]repo.Provider, error) {
