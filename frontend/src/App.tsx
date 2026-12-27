@@ -35,7 +35,42 @@ function useWailsEvent<T>(event: string, handler: (payload: T) => void) {
   }, [event]);
 }
 
+const layoutKey = "factfinder.sideBySide";
+
+function Readings({ title, rows }: { title: string; rows: string[][] }) {
+  return (
+    <table>
+      <caption>{title}</caption>
+      <tbody>
+        {rows.map(([name, value]) => (
+          <tr key={name}>
+            <th scope="row">{name}</th>
+            <td>{value}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 function App() {
+  const [sideBySide, setSideBySide] = useState(() => {
+    try {
+      return localStorage.getItem(layoutKey) === "true";
+    } catch {
+      return false;
+    }
+  });
+
+  const changeLayout = (enabled: boolean) => {
+    setSideBySide(enabled);
+    try {
+      localStorage.setItem(layoutKey, String(enabled));
+    } catch {
+      // Keep the layout usable when the webview disables storage.
+    }
+  };
+
   const [isLinux, setIsLinux] = useState(false);
   const [providers, setProviders] = useState<Provider[]>([]);
   const [emulatorState, setEmulatorState] = useState<Array<Array<string>>>([]);
@@ -212,38 +247,17 @@ function App() {
         </table>
       </div>
       <hr />
-      <h5 style={{ textAlign: "left", marginBottom: 5 }}>State</h5>
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "start",
-          fontFamily: "monospace",
-        }}
-      >
-        <table>
-          <tbody>
-            {emulatorState.map((s) => (
-              <tr key={s[0]}>
-                <td style={{ textAlign: "left" }}>{s[0]}</td>
-                <td style={{ textAlign: "left" }}>{s[1]}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      <h5 style={{ textAlign: "left", marginBottom: 5 }}>Watches</h5>
-      <div style={{ fontFamily: "monospace" }}>
-        <table>
-          <tbody>
-            {emulatorValues.map((s) => (
-              <tr key={s[0]}>
-                <td style={{ textAlign: "left" }}>{s[0]}</td>
-                <td style={{ textAlign: "left" }}>{s[1]}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <label className="layout-toggle">
+        <input
+          type="checkbox"
+          checked={sideBySide}
+          onChange={(event) => changeLayout(event.target.checked)}
+        />
+        Show State and Watches side by side
+      </label>
+      <div className={sideBySide ? "readings readings-columns" : "readings"}>
+        <Readings title="State" rows={emulatorState} />
+        <Readings title="Watches" rows={emulatorValues} />
       </div>
     </div>
   );
