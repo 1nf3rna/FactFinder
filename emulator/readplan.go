@@ -141,14 +141,16 @@ const (
 )
 
 type ReadSpec struct {
-	Name         string    `yaml:"name"`
-	Address      HexInt    `yaml:"address"`
-	Offsets      []HexInt  `yaml:"offsets,omitempty"`
-	Type         ValueType `yaml:"type"`
-	Bank         Bank      `yaml:"bank,omitempty"`
-	SizeOverride int       `yaml:"size,omitempty"`
-	StringLength int       `yaml:"stringLength,omitempty"`
-	Mask         HexInt    `yaml:"mask,omitempty"`
+	Module       string            `yaml:"module,omitempty"`
+	When         map[string]string `yaml:"when,omitempty"`
+	Name         string            `yaml:"name"`
+	Address      HexInt            `yaml:"address"`
+	Offsets      []HexInt          `yaml:"offsets,omitempty"`
+	Type         ValueType         `yaml:"type"`
+	Bank         Bank              `yaml:"bank,omitempty"`
+	SizeOverride int               `yaml:"size,omitempty"`
+	StringLength int               `yaml:"stringLength,omitempty"`
+	Mask         HexInt            `yaml:"mask,omitempty"`
 }
 
 func (r ReadSpec) Size() int {
@@ -178,6 +180,7 @@ type Signature struct {
 }
 
 type ReadPlan struct {
+	PointerSize      int        `yaml:"PointerSize,omitempty"`
 	Name             string     `yaml:"Name"`
 	ProcessName      string     `yaml:"ProcessName,omitempty"`
 	ProcessSignature Signature  `yaml:",inline"`
@@ -207,7 +210,30 @@ func NewReadPlan(reader io.Reader) (*ReadPlan, error) {
 		rp.ReadInterval,
 	)
 
+	if rp.PointerSize != 0 && rp.PointerSize != 4 && rp.PointerSize != 8 {
+		return nil, fmt.Errorf("PointerSize must be 4 or 8")
+	}
+
+	seen := make(map[string]ValueType)
 	for i := range rp.Watches {
+		w := &rp.Watches[i]
+		if rp.ProcessName != "" {
+			if w.Bank == "" {
+				w.Bank = ProcessMemory
+			}
+			if w.Bank != ProcessMemory {
+				return nil, fmt.Errorf("watch %q must use bank process", w.Name)
+			}
+			if w.Name == "" || seen[w.Name] != "" {
+				return nil, fmt.Errorf("missing or duplicate process watch name %q", w.Name)
+			}
+			for name := range w.When {
+				if seen[name] != String {
+					return nil, fmt.Errorf("watch %q condition requires an earlier String watch %q", w.Name, name)
+				}
+			}
+			seen[w.Name] = w.Type
+		}
 		if rp.Watches[i].Bank == "" {
 			log.Debug("defaulting bank for watch %s (platform=%s)",
 				rp.Watches[i].Name,
