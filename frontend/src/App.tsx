@@ -6,7 +6,7 @@ import {
   SetReadPlan,
 } from "../wailsjs/go/main/App";
 import { repo } from "../wailsjs/go/models";
-import { EventsOn } from "../wailsjs/runtime";
+import { Environment, EventsOn } from "../wailsjs/runtime";
 import "./App.css";
 import Provider = repo.Provider;
 
@@ -14,7 +14,7 @@ enum EmulatorClient {
   RetroArch = "retroarch",
   NWA = "nwa",
   QUSB2SNES = "qusb2snes",
-  // LinuxMem = "linuxmem",
+  LinuxMem = "linuxmem",
 }
 
 enum ConnectionStatus {
@@ -36,6 +36,7 @@ function useWailsEvent<T>(event: string, handler: (payload: T) => void) {
 }
 
 function App() {
+  const [isLinux, setIsLinux] = useState(false);
   const [providers, setProviders] = useState<Provider[]>([]);
   const [emulatorState, setEmulatorState] = useState<Array<Array<string>>>([]);
   const [emulatorValues, setEmulatorValues] = useState<Array<Array<string>>>(
@@ -75,10 +76,14 @@ function App() {
 
     (async () => {
       try {
-        const result = await GetFactProviders();
+        const [result, env] = await Promise.all([
+          GetFactProviders(),
+          Environment(),
+        ]);
 
         if (mounted) {
           setProviders(result);
+          setIsLinux(env.platform === "linux");
         }
       } catch (err) {
         console.error(err);
@@ -130,7 +135,9 @@ function App() {
           <option value={EmulatorClient.RetroArch}>RetroArch</option>
           <option value={EmulatorClient.NWA}>NWA</option>
           <option value={EmulatorClient.QUSB2SNES}>QUSB2SNES</option>
-          {/*<option value={EmulatorClient.LinuxMem}>Linux/Proton/Wine</option>*/}
+          {isLinux && (
+            <option value={EmulatorClient.LinuxMem}>Linux-Proton</option>
+          )}
         </select>
       </div>
       <div>
