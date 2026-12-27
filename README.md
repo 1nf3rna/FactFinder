@@ -29,6 +29,17 @@ Steam starts FactFinder and the game together. Select the reader and provider in
 - A watch starts at the base plus `address`. Each entry in `offsets` adds a hex offset and dereferences a pointer, except the last, which only adds the offset. For example, `[0, 0x3C, 8, 0x10]` follows three pointers and reads the field at +0x10. A null link yields the type's zero value. A failed read discards the sample.
 - `String` reads a Mono UTF-16 string. A positive `stringLength` selects a bounded NUL-terminated byte string. Both are capped at 512 units. Use `when: {menuName: GameHUD}` to read a field only when an earlier string watch matches. Otherwise the field gets its zero value.
 
+### Hammerwatch inventory and level objects
+
+Inventory watches use player slot 1 and its shared party data. Lua resolves shared, individual, infinite and disabled lives into `state.lives`. `state.currentPotion` names the held potion. Vendor coins are the shared collectibles that discount shop prices. `classUpgrades` lists active upgrade IDs.
+
+For the current floor, `wallSwitches`, `floorSwitches` and `bossLockButtons` list object IDs and their states. Lua reports active and total counts for each group. The three numbered locks use the floor's seals and the indicators by the boss door. `state.bossDoorLocked` is a boolean when the door button or seals establish its status, and `"Unknown"` when the loaded objects are insufficient. These watches do not trigger splits.
+
+Two optional formats extend `String` watches for 32-bit Wine Mono. Both require `PointerSize: 4` and a pointer chain ending at the collection or tree object.
+
+- `monoList: {stride: 0x20, field: 8}` reads a managed string reference at the given field offset in each inline element of a `List<T>`, up to 256 elements.
+- `monoTree` specifies the branch, leaf and object class names and field offsets. Branches hold child arrays and leaves hold lists. The reader matches producer names against `objectNames` and returns comma-separated `id=state` pairs. It rebuilds the index when the root changes and once a second, sampling indexed object states every tick.
+
 Run the optional Hammerwatch replay from the FactFinder repository with the providers repository alongside it.
 
 ```sh
