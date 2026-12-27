@@ -28,6 +28,7 @@ type process struct {
 	pointerSize int
 	base        uint64
 	modules     map[string]uint64
+	tree        treeIndex
 }
 
 func NewClient() *Client { return &Client{} }
@@ -196,6 +197,12 @@ func (c *Client) GetValues(plan *emulator.CompiledReadPlan) ([]emulator.Value, e
 		}
 		if enabled {
 			err := c.process.readWatch(w, &v)
+			if err != nil && w.MonoTree != nil && !errors.Is(err, io.EOF) {
+				// The level or an object can move during a scan. Follow the
+				// current root again before dropping the entire sample.
+				c.process.tree = treeIndex{}
+				err = c.process.readWatch(w, &v)
+			}
 			if err != nil {
 				// Linux returns EOF on the old mem descriptor after exit or exec.
 				if errors.Is(err, io.EOF) {
@@ -241,8 +248,15 @@ func (p *process) readWatch(w emulator.ReadSpec, v *emulator.Value) error {
 		addr = ptr
 	}
 	if w.Type == emulator.String {
-		s, err := p.readString(addr, w.StringLength)
-		v.String = s
+		var err error
+		switch {
+		case w.MonoList != nil:
+			v.String, err = p.readMonoList(addr, *w.MonoList)
+		case w.MonoTree != nil:
+			v.String, err = p.readMonoTree(addr, *w.MonoTree, w.ObjectNames)
+		default:
+			v.String, err = p.readString(addr, w.StringLength)
+		}
 		return err
 	}
 	var raw [8]byte
