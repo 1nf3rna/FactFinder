@@ -2,6 +2,14 @@
 
 FactFinder reads game data, runs Lua fact providers, and sends facts to OpenSplit. The desktop app uses Wails v3 and React with TypeScript.
 
+## Providers and logs
+
+FactFinder uses the same user configuration directory as OpenSplit. On Linux, providers default to `~/.config/OpenSplit/Providers/` and logs go to `~/.config/OpenSplit/logs/FactFinder.log`. If you set `XDG_CONFIG_HOME`, it replaces `~/.config`.
+
+Use **Open Fact Provider Folder** to find the current directory. If you previously used `FactFinder/Providers/`, move your provider folders into `OpenSplit/Providers/` and restart FactFinder.
+
+Flat and nested folders can coexist. Keep `readplan.yml` and `factbuilder.lua` together in each provider folder, such as `Providers/Super Metroid Any%/` or `Providers/Super Metroid/SNES/Any%/`. The picker displays the `Name` from each read plan.
+
 ## Emulator readers
 
 Select a reader, then choose a fact provider for the game. FactFinder remembers the reader on this computer. It retries automatically if the emulator or device disconnects.
@@ -35,7 +43,7 @@ FactFinder uses the configured rate as a polling target. It does not detect or s
 
 ## Linux process reader
 
-Select **Linux/Proton/Wine** and a process provider. Each provider belongs in its own directory under `~/.config/FactFinder/Providers/` with `readplan.yml` and `factbuilder.lua`.
+Select **Linux/Proton/Wine** and a process provider.
 
 For Hammerwatch 1.32, use **Hammerwatch Any% (Proton)** with GE-Proton10-34 and its bundled 32-bit Wine Mono. Select the provider before starting a run. The menu should show zero players. Starting Castle Hammerwatch with a Paladin should show level 1, one player, 75 HP and 50 mana. The constructor signature and managed field offsets depend on the runtime and game version.
 
