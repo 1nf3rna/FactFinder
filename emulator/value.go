@@ -9,12 +9,23 @@ import (
 // GB/GBC/GBA/SNES/NES/DS/3DS/PSX = little endian
 // Genesis/N64 = big endian
 func DecodeValue(readSpec ReadSpec, raw []byte) *Value {
+	v, ok := decodeValue(readSpec, raw)
+	if !ok {
+		return nil
+	}
+	return &v
+}
+
+func decodeValue(readSpec ReadSpec, raw []byte) (Value, bool) {
 	val := Value{
 		Type: readSpec.Type,
 		Name: readSpec.Name,
 	}
 
 	need := readSpec.Size()
+	if len(raw) < need {
+		return Value{}, false
+	}
 
 	var u uint64
 
@@ -32,22 +43,22 @@ func DecodeValue(readSpec ReadSpec, raw []byte) *Value {
 		u = binary.LittleEndian.Uint64(raw)
 
 	default:
-		return nil
+		return Value{}, false
 	}
 
 	switch readSpec.Type {
 
 	case I8:
-		val.Signed = int64(int8(raw[0]))
+		val.Signed = int64(int8(u))
 
 	case I16:
-		val.Signed = int64(int16(binary.LittleEndian.Uint16(raw)))
+		val.Signed = int64(int16(u))
 
 	case I32:
-		val.Signed = int64(int32(binary.LittleEndian.Uint32(raw)))
+		val.Signed = int64(int32(u))
 
 	case I64:
-		val.Signed = int64(binary.LittleEndian.Uint64(raw))
+		val.Signed = int64(u)
 
 	case U8, U16, U32, U64:
 		val.Unsigned = u
@@ -61,11 +72,13 @@ func DecodeValue(readSpec ReadSpec, raw []byte) *Value {
 
 	case FlagCount:
 		if readSpec.Mask != 0 {
-			u &= 0x3FFF
+			u &= uint64(readSpec.Mask)
 		}
 
 		val.FlagCount = bits.OnesCount64(u)
+	default:
+		return Value{}, false
 	}
 
-	return &val
+	return val, true
 }
