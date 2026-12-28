@@ -1,8 +1,10 @@
 package logger
 
 import (
+	"io"
 	"log"
 	"os"
+	"path/filepath"
 	"strconv"
 )
 
@@ -22,7 +24,7 @@ type Logger struct {
 
 var globalLevel Level = InfoLevel
 
-func Init() {
+func Init(logDir string) (*os.File, error) {
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds | log.Lshortfile)
 
 	globalLevel = InfoLevel
@@ -32,6 +34,12 @@ func Init() {
 			globalLevel = DebugLevel
 		}
 	}
+	file, err := os.OpenFile(filepath.Join(logDir, "FactFinder.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	if err != nil {
+		return nil, err
+	}
+	log.SetOutput(io.MultiWriter(file, os.Stderr))
+	return file, nil
 }
 
 func Module(component string) *Logger {

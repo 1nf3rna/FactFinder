@@ -21,11 +21,16 @@ import (
 var assets embed.FS
 
 func main() {
-	logger.Init()
-
 	paths, err := repo.SetupPaths()
 	if err != nil {
 		panic(err)
+	}
+
+	logFile, err := logger.Init(paths.LogDir)
+	if err != nil {
+		log.Warn("file logging unavailable: %v", err)
+	} else {
+		defer logFile.Close()
 	}
 
 	_, err = repo.ScanReadPlans(paths.ProviderDir)

@@ -21,7 +21,7 @@ func SetupPaths() (*Paths, error) {
 		return nil, err
 	}
 
-	appDir := filepath.Join(base, "FactFinder")
+	appDir := filepath.Join(base, "OpenSplit")
 
 	paths := &Paths{
 		AppDir:      appDir,

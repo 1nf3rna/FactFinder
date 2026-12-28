@@ -23,53 +23,50 @@ type Provider struct {
 func ScanReadPlans(providerDir string) ([]Provider, error) {
 	log.Debug("scanning provider folder")
 
-	entries, err := os.ReadDir(providerDir)
-	if err != nil {
-		return nil, fmt.Errorf("read providers folder %q: %w", providerDir, err)
-	}
-
-	log.Debug("found %d entries in provider folder", len(entries))
-
 	out := make([]Provider, 0)
-
-	for _, ent := range entries {
-		if !ent.IsDir() {
-			log.Debug("skipping non-directory entry: %s", ent.Name())
-			continue
+	err := filepath.WalkDir(providerDir, func(dirPath string, ent os.DirEntry, err error) error {
+		if err != nil {
+			return err
 		}
-
-		dirPath := filepath.Join(providerDir, ent.Name())
+		if dirPath == providerDir {
+			if !ent.IsDir() {
+				return fmt.Errorf("%q is not a directory", dirPath)
+			}
+			return nil
+		}
+		if !ent.IsDir() {
+			return nil
+		}
 
 		readPlanPath := filepath.Join(dirPath, "readplan.yml")
 		factBuilderPath := filepath.Join(dirPath, "factbuilder.lua")
 
 		if !isRegularFile(readPlanPath) || !isRegularFile(factBuilderPath) {
-			log.Debug("skipping %s: missing readplan.yml or factbuilder.lua", ent.Name())
-			continue
+			return nil
 		}
 
 		// Parse YAML and extract Name
 		b, err := os.ReadFile(readPlanPath)
 		if err != nil {
 			log.Error("failed reading %s: %v", readPlanPath, err)
-			return nil, fmt.Errorf("read %q: %w", readPlanPath, err)
+			return fmt.Errorf("read %q: %w", readPlanPath, err)
 		}
 
 		var rp readPlanYAML
 		if err := yaml.Unmarshal(b, &rp); err != nil {
 			log.Error("failed parsing yaml %s: %v", readPlanPath, err)
-			return nil, fmt.Errorf("parse %q: %w", readPlanPath, err)
+			return fmt.Errorf("parse %q: %w", readPlanPath, err)
 		}
 
 		if rp.Name == "" {
 			log.Warn("skipping provider with missing Name: %s", readPlanPath)
-			continue
+			return nil
 		}
 
 		absDir, err := filepath.Abs(dirPath)
 		if err != nil {
 			log.Error("failed resolving absolute path for %s: %v", dirPath, err)
-			return nil, fmt.Errorf("abs path for %q: %w", dirPath, err)
+			return fmt.Errorf("abs path for %q: %w", dirPath, err)
 		}
 
 		log.Debug("loaded provider: %s (%s)", rp.Name, absDir)
@@ -78,6 +75,10 @@ func ScanReadPlans(providerDir string) ([]Provider, error) {
 			FilePath: absDir,
 			Name:     rp.Name,
 		})
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("scan providers folder %q: %w", providerDir, err)
 	}
 
 	log.Info("loaded %d providers", len(out))
