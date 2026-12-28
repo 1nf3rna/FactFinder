@@ -18,31 +18,20 @@ jobs:
             fail-fast: false
             matrix:
                 include:
-                    - name: linux-amd64-x11-wk41
+                    - name: linux-amd64-gtk4
                       runner: ubuntu-24.04
-                      goos: linux
-                      goarch: amd64
-                      tags: x11,webkit2_41
-                    - name: linux-arm64-x11-wk41
+                    - name: linux-arm64-gtk4
                       runner: ubuntu-24.04-arm
-                      goos: linux
-                      goarch: arm64
-                      tags: x11,webkit2_41
-                    - name: linux-amd64-x11-wk40
-                      runner: ubuntu-22.04
-                      goos: linux
-                      goarch: amd64
-                      tags: x11,webkit2_40
+                    - name: linux-amd64-gtk3
+                      runner: ubuntu-24.04
+                      tags: gtk3
+                    - name: linux-arm64-gtk3
+                      runner: ubuntu-24.04-arm
+                      tags: gtk3
                     - name: windows-amd64
                       runner: windows-latest
-                      goos: windows
-                      goarch: amd64
-                      tags: ""
                     - name: macos-arm64
-                      runner: macos-14
-                      goos: darwin
-                      goarch: arm64
-                      tags: ""
+                      runner: macos-latest
 
         runs-on: ${{ matrix.runner }}
 
@@ -57,11 +46,7 @@ jobs:
 
             - uses: actions/setup-node@v6
               with:
-                  node-version: 20
-
-            - uses: actions/setup-node@v6
-              with:
-                node-version: 20
+                node-version: 22
                 cache: npm
                 cache-dependency-path: frontend/package-lock.json
 
@@ -71,25 +56,21 @@ jobs:
               run: |
                   set -euo pipefail
                   sudo apt-get update
-                  sudo apt-get install -y build-essential libgtk-3-dev
-                  # Pick WebKit dev package based on matrix.tags
-                  case "${{ matrix.tags }}" in
-                    *webkit2_41*) sudo apt-get install -y libwebkit2gtk-4.1-dev ;;
-                    *webkit2_40*) sudo apt-get install -y libwebkit2gtk-4.0-dev ;;
-                    *) echo "No webkit tag requested; skipping libwebkit install" ;;
-                  esac
+                  if [[ "${{ matrix.tags }}" == gtk3 ]]; then
+                    sudo apt-get install -y build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
+                  else
+                    sudo apt-get install -y build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
+                  fi
 
             - name: Setup Wails
-              run: go install github.com/wailsapp/wails/v2/cmd/wails@latest
+              run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
 
             - name: Install Task
               run: go install github.com/go-task/task/v3/cmd/task@latest
 
-            - name: Ensure frontend/dist exists
-              run: task ensure-dist
-
             - name: Wails build
-              shell: bash
+              env:
+                  WAILS_TAGS: ${{ matrix.tags }}
               run: task build
 
             - name: Package
@@ -97,19 +78,13 @@ jobs:
               run: |
                   set -euo pipefail
                   mkdir -p out
-                  # Create a suffix from tags (e.g., -x11-webkit2_41) if tags are non-empty
-                  TAGSUFFIX=""
-                  if [ -n "${{ matrix.tags }}" ]; then
-                    TAGSUFFIX="-${{ matrix.tags }}"    # keep commas if you like; or replace with dashes:
-                    TAGSUFFIX="${TAGSUFFIX//,/-}"
-                  fi
-                  ARCHIVE="factfinder-${{ matrix.goos }}-${{ matrix.goarch }}${TAGSUFFIX}.zip"
-                  case "${{ matrix.goos }}" in
-                    windows)
+                  ARCHIVE="factfinder-${{ matrix.name }}.zip"
+                  case "${{ runner.os }}" in
+                    Windows)
                       pwsh -NoProfile -Command "Compress-Archive -Path 'build/bin/*' -DestinationPath \"out/$ARCHIVE\" -Force"
                       ;;
-                    darwin)
-                      ditto -c -k --sequesterRsrc --keepParent build/bin "out/$ARCHIVE"
+                    macOS)
+                      ditto -c -k --sequesterRsrc --keepParent build/bin/FactFinder.app "out/$ARCHIVE"
                       ;;
                     *)
                       (cd build/bin && zip -r "../../out/$ARCHIVE" .)
@@ -149,39 +124,12 @@ jobs:
                   cat > notes.md << 'EOF'
                   ## Which Linux build should I download?
 
-                  Pick the archive that matches your WebKitGTK **runtime**:
+                  Choose the archive for your CPU architecture and installed libraries.
 
-                  - Distros with WebKitGTK 4.1: use the `*-x11-webkit2_41*` build
-                  - Distros with WebKitGTK 4.0: use the `*-x11-webkit2_40*` build
+                  - `gtk4` uses GTK 4 and WebKitGTK 6.0. On Ubuntu 24.04, install `libgtk-4-1 libwebkitgtk-6.0-4`.
+                  - `gtk3` uses GTK 3 and WebKitGTK 4.1. On Ubuntu 24.04, install `libgtk-3-0t64 libwebkit2gtk-4.1-0`.
 
-                  Note: these only work with X11 at the moment, Wayland support coming soon.
-                
-                  You can check your system with one of these one-liners:
-
-                  **Debian/Ubuntu:**
-                  ```bash
-                  if dpkg -s libwebkit2gtk-4.1-0 >/dev/null 2>&1; then
-                    echo "Use: *-x11-webkit2_41*"
-                  elif dpkg -s libwebkit2gtk-4.0-37 >/dev/null 2>&1; then
-                    echo "Use: *-x11-webkit2_40*"
-                  else
-                    echo "No WebKitGTK 4.0/4.1 runtime found. On Ubuntu 24.04+: sudo apt install libwebkit2gtk-4.1-0"
-                    echo "On Ubuntu 22.04: sudo apt install libwebkit2gtk-4.0-37"
-                  fi
-                  ```
-
-                  **Generic (no dev packages required):**
-                  ```bash
-                  if ldconfig -p 2>/dev/null | grep -q 'libwebkit2gtk-4\.1\.so'; then
-                    echo "Use: *-x11-webkit2_41*"
-                  elif ldconfig -p 2>/dev/null | grep -q 'libwebkit2gtk-4\.0\.so'; then
-                    echo "Use: *-x11-webkit2_40*"
-                  else
-                    echo "Could not detect WebKitGTK 4.0/4.1 runtime on this system."
-                  fi
-                  ```
-
-                  > Note: Linux builds require running under **Xorg** (we ship `-tags x11`). Wayland global hotkeys aren’t supported.
+                  Older WebKitGTK 4.0 archives are from previous releases.
                   EOF
 
             - name: Update Nightly release notes

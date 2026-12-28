@@ -21,7 +21,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 var log = logger.Module("app").SetLevel(logger.DebugLevel)
@@ -37,7 +37,6 @@ type App struct {
 	m          sync.RWMutex
 	emulatorWG sync.WaitGroup
 
-	ctx            context.Context
 	emulatorCancel context.CancelFunc
 
 	Ready            bool
@@ -109,34 +108,32 @@ func (a *App) SetEmulatorClient(client string) error {
 	return nil
 }
 
-// startup is called when the app starts. The context is saved
-// so we can call the runtime methods
-func (a *App) startup(ctx context.Context) {
-	a.ctx = ctx
+func (a *App) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
 	go func() {
-		s := ConnectionState{}
 		for {
-			status, ok := <-a.osConnectionCh
-			if !ok {
+			select {
+			case <-ctx.Done():
 				return
+			case status, ok := <-a.osConnectionCh:
+				if !ok {
+					return
+				}
+				s := ConnectionState{ConnectionStatus: emulator.Disconnected, Message: "OpenSplit Not Found"}
+				if status {
+					s = ConnectionState{ConnectionStatus: emulator.Connected, Message: "OpenSplit Connected"}
+				}
+				application.Get().Event.Emit("opensplit:connection", s)
 			}
-
-			s.ConnectionStatus = emulator.Disconnected
-			s.Message = "OpenSplit Not Found"
-			if status {
-				s.ConnectionStatus = emulator.Connected
-				s.Message = "OpenSplit Connected"
-			}
-
-			runtime.EventsEmit(a.ctx, "opensplit:connection", s)
 		}
 	}()
+	return nil
 }
 
-func (a *App) shutdown(context.Context) {
+func (a *App) ServiceShutdown() error {
 	a.switchMu.Lock()
 	defer a.switchMu.Unlock()
 	a.stopWorker()
+	return nil
 }
 
 func (a *App) stopWorker() {
@@ -155,7 +152,7 @@ func (a *App) startWorker() {
 	reader := a.memoryReader
 	a.emulatorWG.Go(func() {
 		a.poll(ctx, reader, func(event string, payload any) {
-			runtime.EventsEmit(a.ctx, event, payload)
+			application.Get().Event.Emit(event, payload)
 		})
 	})
 }

@@ -3,9 +3,13 @@
 .vscode/
 
 # Ignoring generated stuff
-build/
+build/bin/
+.task/
+*.syso
 frontend/dist/
 frontend/wailsjs/
+frontend/bindings/
+frontend/package.json.md5
 frontend/node_modules/
 cover.out
 log

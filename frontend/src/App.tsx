@@ -4,35 +4,19 @@ import {
   OpenFactProviderFolder,
   SetEmulatorClient,
   SetReadPlan,
-} from "../wailsjs/go/main/App";
-import { repo } from "../wailsjs/go/models";
-import { Environment, EventsOn } from "../wailsjs/runtime";
+} from "../bindings/FactFinder/app";
+import type { Provider } from "../bindings/FactFinder/repo";
+import type { ConnectionState } from "../bindings/FactFinder";
+import { ConnectionStatus } from "../bindings/FactFinder/emulator";
+import * as Events from "../bindings/events";
+import { Events as WailsEvents, System } from "@wailsio/runtime";
 import "./App.css";
-import Provider = repo.Provider;
 
 enum EmulatorClient {
   RetroArch = "retroarch",
   NWA = "nwa",
   QUSB2SNES = "qusb2snes",
   LinuxMem = "linuxmem",
-}
-
-enum ConnectionStatus {
-  Disconnected = 0,
-  Connected = 1,
-  Reconnecting = 2,
-  WaitingForGame,
-}
-
-type ConnectionState = {
-  connection_status: ConnectionStatus;
-  message: string;
-};
-
-function useWailsEvent<T>(event: string, handler: (payload: T) => void) {
-  useEffect(() => {
-    return EventsOn(event, handler);
-  }, [event]);
 }
 
 const readerKey = "factfinder.reader";
@@ -115,16 +99,23 @@ function App() {
     EmulatorClient.RetroArch,
   );
 
-  useWailsEvent<ConnectionState>("emulator:connection", setEmulatorConnection);
-
-  useWailsEvent<ConnectionState>(
-    "opensplit:connection",
-    setOpenSplitConnection,
-  );
-
-  useWailsEvent<Array<Array<string>>>("emulator:state", setEmulatorState);
-
-  useWailsEvent<Array<Array<string>>>("emulator:values", setEmulatorValues);
+  useEffect(() => {
+    const unsubscribe = [
+      WailsEvents.On(Events.EmulatorConnection, ({ data }) =>
+        setEmulatorConnection(data),
+      ),
+      WailsEvents.On(Events.OpensplitConnection, ({ data }) =>
+        setOpenSplitConnection(data),
+      ),
+      WailsEvents.On(Events.EmulatorState, ({ data }) =>
+        setEmulatorState(data?.filter((row) => row !== null) ?? []),
+      ),
+      WailsEvents.On(Events.EmulatorValues, ({ data }) =>
+        setEmulatorValues(data?.filter((row) => row !== null) ?? []),
+      ),
+    ];
+    return () => unsubscribe.forEach((off) => off());
+  }, []);
 
   const selectReader = async (client: EmulatorClient) => {
     setSwitching(true);
@@ -153,10 +144,10 @@ function App() {
 
   useEffect(() => {
     let mounted = true;
-    Environment().then(
+    System.Environment().then(
       (env) => {
         if (!mounted) return;
-        const linux = env.platform === "linux";
+        const linux = env.OS === "linux";
         setIsLinux(linux);
         void selectReader(savedReader(linux));
       },
@@ -166,7 +157,7 @@ function App() {
     );
     GetFactProviders().then(
       (providers) => {
-        if (mounted) setProviders(providers);
+        if (mounted) setProviders(providers ?? []);
       },
       (err) => {
         if (mounted) setError(String(err));

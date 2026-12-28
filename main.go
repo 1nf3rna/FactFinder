@@ -8,16 +8,13 @@ import (
 	"FactFinder/logger"
 	"FactFinder/processing"
 	"FactFinder/repo"
-	"context"
 	"embed"
 	"os"
 	"os/exec"
 	"runtime"
 
-	"github.com/wailsapp/wails/v2"
-	"github.com/wailsapp/wails/v2/pkg/options"
-	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
-	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
 //go:embed all:frontend/dist
@@ -52,7 +49,7 @@ func main() {
 		osConnCh,
 	)
 
-	var onReady func(context.Context)
+	var gameDone <-chan struct{}
 	// Steam launch option: /path/to/FactFinder --launch %command%
 	// Keep the game a descendant on Linux hosts with restricted ptrace.
 	if runtime.GOOS == "linux" && len(os.Args) > 1 && os.Args[1] == "--launch" {
@@ -76,37 +73,39 @@ func main() {
 				log.Error("game exited: %v", err)
 			}
 		}()
-		uiClosed := make(chan struct{})
-		defer func() { close(uiClosed); <-done }()
-		onReady = func(ctx context.Context) {
-			go func() {
-				select {
-				case <-done:
-					wailsruntime.Quit(ctx)
-				case <-uiClosed:
-				}
-			}()
-		}
+		gameDone = done
+		defer func() { <-done }()
 	}
 
-	// Create application with options
-	err = wails.Run(&options.App{
-		Title:  "FactFinder",
-		Width:  400,
-		Height: 450,
-		AssetServer: &assetserver.Options{
-			Assets: assets,
-		},
-		BackgroundColour: &options.RGBA{R: 27, G: 38, B: 54, A: 1},
-		OnStartup:        app.startup,
-		OnDomReady:       onReady,
-		OnShutdown:       app.shutdown,
-		Bind: []interface{}{
-			app,
-		},
-	})
+	application.RegisterEvent[ConnectionState]("opensplit:connection")
+	application.RegisterEvent[ConnectionState]("emulator:connection")
+	application.RegisterEvent[[][]string]("emulator:state")
+	application.RegisterEvent[[][]string]("emulator:values")
 
-	if err != nil {
+	desktop := application.New(application.Options{
+		Name:     "FactFinder",
+		Assets:   application.AssetOptions{Handler: application.AssetFileServerFS(assets)},
+		Services: []application.Service{application.NewService(app)},
+		Mac:      application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
+	})
+	window := desktop.Window.NewWithOptions(application.WebviewWindowOptions{
+		Title:            "FactFinder",
+		Width:            400,
+		Height:           450,
+		BackgroundColour: application.NewRGB(27, 38, 54),
+		URL:              "/",
+	})
+	if gameDone != nil {
+		window.OnWindowEvent(events.Common.WindowRuntimeReady, func(_ *application.WindowEvent) {
+			select {
+			case <-gameDone:
+				desktop.Quit()
+			case <-desktop.Context().Done():
+			}
+		})
+	}
+
+	if err := desktop.Run(); err != nil {
 		println("Error:", err.Error())
 	}
 }

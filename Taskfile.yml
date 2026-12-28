@@ -3,7 +3,19 @@ version: "3"
 vars:
   FRONTEND_DIR: frontend
   FRONTEND_DIST: "{{.FRONTEND_DIR}}/dist"
-  VERSION: "{{.GIT_TAG}}"
+  BINARY: 'build/bin/FactFinder{{if eq OS "windows"}}.exe{{end}}'
+  WAILS3:
+      sh: |
+          if command -v wails3 >/dev/null 2>&1; then
+              echo wails3
+          else
+              bin=$(go env GOBIN)
+              if [ -z "$bin" ]; then
+                  gopath=$(go env GOPATH)
+                  bin="${gopath%%{{if eq OS "windows"}};{{else}}:{{end}}*}/bin"
+              fi
+              printf '%s/wails3%s' "$bin" "$(go env GOEXE)"
+          fi
 
 tasks:
   default:
@@ -33,35 +45,51 @@ tasks:
         : > "{{.FRONTEND_DIST}}/.gitkeep"
         {{end}}
 
-  
-
   dev:
-    desc: Start Wails dev server
+    desc: Start Wails with Vite hot reload
+    deps: [frontend-install]
     cmds:
-      - |
-        {{if eq OS "windows"}}
-        task wails-dev-win
-        {{else}}
-        task wails-run ACTION=dev
-        {{end}}
+      - '"{{.WAILS3}}" dev -port 9246'
+
+  frontend-install:
+    dir: frontend
+    sources: [package.json, package-lock.json]
+    generates: [node_modules/.package-lock.json]
+    cmds:
+      - npm ci --no-audit
+
+  bindings:
+    desc: Generate Wails TypeScript bindings
+    deps: [ensure-dist]
+    cmds:
+      - '"{{.WAILS3}}" generate bindings -ts -i{{if .WAILS_TAGS}} -f "-tags={{.WAILS_TAGS}}"{{end}}'
+
+  compile-dev:
+    deps: [bindings]
+    cmds:
+      - go build {{if .WAILS_TAGS}}-tags "{{.WAILS_TAGS}}" {{end}}-o "{{.BINARY}}" .
+
+  run:
+    cmds:
+      - '"{{.BINARY}}"'
 
   build:
     desc: Production build
-    deps:
-      - ensure-dist
+    deps: [frontend-install, bindings]
     cmds:
-      - |
-        {{if eq OS "windows"}}
-        powershell -NoProfile -Command "try { Remove-Item -Recurse -Force 'build/bin' -ErrorAction Stop } catch { } ; exit 0"
-        {{else}}
-        rm -rf build/bin
-        {{end}}
-      - |
-        {{if eq OS "windows"}}
-        task wails-build-win
-        {{else}}
-        task wails-run ACTION=build
-        {{end}}
+      - npm --prefix frontend run build
+      - go build -trimpath -tags "production{{if .WAILS_TAGS}},{{.WAILS_TAGS}}{{end}}" -ldflags "-s -w{{if eq OS "windows"}} -H windowsgui{{end}}" -o "{{.BINARY}}" .
+      - task: mac-bundle
+
+  mac-bundle:
+    platforms: [darwin]
+    vars:
+      CONTENTS: build/bin/FactFinder.app/Contents
+    cmds:
+      - mkdir -p "{{.CONTENTS}}/MacOS"
+      - mv "{{.BINARY}}" "{{.CONTENTS}}/MacOS/FactFinder"
+      - cp build/darwin/Info.plist "{{.CONTENTS}}/Info.plist"
+      - codesign --force --deep --sign - build/bin/FactFinder.app
 
   test:
     desc: Run Go tests
@@ -104,81 +132,3 @@ tasks:
         {{else}}
         bash -lc 'if [ -f "package.json" ] && npm -s run | grep -q "^  fmt"; then npm run -s fmt; else npx -y prettier@latest --log-level warn --write "**/*.{ts,tsx,js,jsx,css,scss,html,json,md}"; fi'
         {{end}}
-
-  # ------------------------------------------------------------
-  # Shared Wails runner for linux/darwin (computes tags + CGO once)
-  # Call with: task wails-run ACTION=dev
-  #            task wails-run ACTION=build
-  # ------------------------------------------------------------
-  wails-run:
-    desc: Run Wails with computed tags (linux/darwin)
-    deps:
-      - ensure-dist
-    platforms: [linux, darwin]
-    vars:
-      ACTION: '{{.ACTION | default "dev"}}'
-      CGO_ENABLED:
-        sh: |
-          echo 1
-      WAILS_TAGS:
-        sh: |
-          set -euo pipefail
-          # Only Linux uses x11/webkit tags in your scheme
-          if [ "{{OS}}" != "linux" ]; then
-            echo ""
-            exit 0
-          fi
-
-          tags=""
-
-          # X11 tag only when actually under X11
-          if [ "${XDG_SESSION_TYPE:-}" = "x11" ]; then
-            tags="x11"
-          fi
-
-          # WebKitGTK tag based on installed pkg-config module
-          if command -v pkg-config >/dev/null 2>&1; then
-            if pkg-config --exists webkit2gtk-4.1; then
-              if [ -n "$tags" ]; then tags="$tags,webkit2_41"; else tags="webkit2_41"; fi
-            elif pkg-config --exists webkit2gtk-4.0; then
-              if [ -n "$tags" ]; then tags="$tags,webkit2_40"; else tags="webkit2_40"; fi
-            fi
-          fi
-
-          echo "$tags"
-      WAILS_TAG_ARGS:
-        sh: |
-          set -euo pipefail
-          tags='{{.WAILS_TAGS}}'
-          if [ -n "$tags" ]; then
-            echo "-tags=$tags"
-          else
-            echo ""
-          fi
-    cmds:
-      - |
-        set -euo pipefail
-        echo "ACTION={{.ACTION}}"
-        echo "CGO_ENABLED={{.CGO_ENABLED}}"
-        echo "WAILS_TAGS={{.WAILS_TAGS}}"
-        if [ "{{.ACTION}}" = "dev" ]; then
-          CGO_ENABLED={{.CGO_ENABLED}} wails dev {{.WAILS_TAG_ARGS}}
-        else
-          CGO_ENABLED={{.CGO_ENABLED}} wails build -clean {{.WAILS_TAG_ARGS}}
-        fi
-
-  wails-dev-win:
-    desc: Run wails dev (windows)
-    deps:
-      - ensure-dist
-    platforms: [windows]
-    cmds:
-      - wails dev
-
-  wails-build-win:
-    desc: Run wails build (windows)
-    deps:
-      - ensure-dist
-    platforms: [windows]
-    cmds:
-      - wails build -clean

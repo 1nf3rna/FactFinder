@@ -1,11 +1,6 @@
-# README
+# OpenSplit FactFinder
 
-## About
-
-This is the official Wails React-TS template.
-
-You can configure the project by editing `wails.json`. More information about the project settings can be found
-here: https://wails.io/docs/reference/project-config
+FactFinder reads game data, runs Lua fact providers, and sends facts to OpenSplit. The desktop app uses Wails v3 and React with TypeScript.
 
 ## Emulator readers
 
@@ -77,13 +72,19 @@ Run the optional Hammerwatch replay from the FactFinder repository with the prov
 HAMMERWATCH_PROVIDER="$PWD/../OpenSplit-FactFinderProviders/Hammerwatch/PC/Any% (Proton)" go test -race ./...
 ```
 
-## Live Development
+## Development and builds
 
-To run in live development mode, run `wails dev` in the project directory. This will run a Vite development
-server that will provide very fast hot reload of your frontend changes. If you want to develop in a browser
-and have access to your Go methods, there is also a dev server that runs on http://localhost:34115. Connect
-to this in your browser, and you can call your Go code from devtools.
+Install Go (see `go.mod`), Node.js 22.12+ with npm, and [Task](https://taskfile.dev/). Install the matching Wails CLI with the following command.
 
-## Building
+```sh
+go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
+```
 
-To build a redistributable, production mode package, use `wails build`.
+On Ubuntu 24.04, install `build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev` for the default Linux build. For GTK 3, install `libgtk-3-dev libwebkit2gtk-4.1-dev` in place of the GTK 4 and WebKitGTK 6.0 packages and run `task build WAILS_TAGS=gtk3`.
+
+Run these commands from the repository root.
+
+- `task dev` starts FactFinder with Vite hot reload on 127.0.0.1 port 9246. The development commands live in `build/config.yml`.
+- `task build` creates the production executable or macOS app bundle in `build/bin/`.
+- `task bindings` regenerates TypeScript bindings in `frontend/bindings/`. Both dev and build run this automatically.
+- `task test` runs the Go tests.
