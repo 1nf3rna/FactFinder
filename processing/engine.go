@@ -13,7 +13,7 @@ import (
 	lua "github.com/yuin/gopher-lua"
 )
 
-var log = logger.Module("processing/engine").SetLevel(logger.DebugLevel)
+var log = logger.Module("processing/engine")
 
 type Engine struct {
 	L                    *lua.LState
@@ -177,7 +177,6 @@ func (e *Engine) GetState() [][]string {
 }
 
 func (e *Engine) ProcessValues(values []emulator.Value) error {
-	log.Debug("processing %d emulator values", len(values))
 	for _, newValue := range values {
 		name := newValue.Name
 		t := newValue.Type
