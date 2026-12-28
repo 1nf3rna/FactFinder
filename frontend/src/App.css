@@ -115,3 +115,13 @@
     margin-bottom: 6px;
   }
 }
+
+.status td,
+[role="alert"] {
+  overflow-wrap: anywhere;
+}
+
+[role="alert"] {
+  color: #ffb7b7;
+  padding: 8px;
+}
