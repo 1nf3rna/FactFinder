@@ -19,7 +19,24 @@ Select a reader, then choose a fact provider for the game. FactFinder remembers 
 
 Emulator watches display integers in hexadecimal. Use bank-relative addresses in the provider. FactFinder keeps banks separate, including WRAM and SRAM at the same offset.
 
-The State and Watches tables refresh up to 30 times per second. Lua still runs on every successful sample at the provider's `ReadInterval`. Partial reads are discarded and stale rows clear when the connection is lost.
+## Read timing
+
+Choose one top-level timing setting in `readplan.yml` for any emulator or process reader.
+
+- `FPS: 60` targets one read every 16.667 ms. Fractional engine rates such as `FPS: 59.94` are supported.
+- `ReadInterval: 8` keeps the existing fixed delay in whole milliseconds between read starts.
+
+To use the game's engine rate, replace the `ReadInterval` line with `FPS`. For example, a provider can start with these lines.
+
+```yaml
+Name: Example
+Platform: SNES
+FPS: 59.94
+Watches:
+  - {name: level, address: "0x10", type: U8, bank: wram}
+```
+
+FactFinder uses the configured rate as a polling target. It does not detect or synchronize with actual game frames. If a read runs long, missed frames are skipped. Lua runs on every successful sample, and the State and Watches tables refresh up to 30 times per second. Partial reads are discarded and stale rows clear when the connection is lost.
 
 ## Linux process reader
 
