@@ -35,6 +35,21 @@ function useWailsEvent<T>(event: string, handler: (payload: T) => void) {
   }, [event]);
 }
 
+const readerKey = "factfinder.reader";
+
+function savedReader(linux: boolean): EmulatorClient {
+  try {
+    const stored = localStorage.getItem(readerKey);
+    return (
+      Object.values(EmulatorClient).find(
+        (id) => id === stored && (id !== EmulatorClient.LinuxMem || linux),
+      ) ?? EmulatorClient.RetroArch
+    );
+  } catch {
+    return EmulatorClient.RetroArch;
+  }
+}
+
 const layoutKey = "factfinder.sideBySide";
 
 function Readings({ title, rows }: { title: string; rows: string[][] }) {
@@ -71,6 +86,11 @@ function App() {
     }
   };
 
+  const [switching, setSwitching] = useState(true);
+  const [providerPath, setProviderPath] = useState("");
+  const [loadingPlan, setLoadingPlan] = useState(false);
+  const [error, setError] = useState("");
+
   const [isLinux, setIsLinux] = useState(false);
   const [providers, setProviders] = useState<Provider[]>([]);
   const [emulatorState, setEmulatorState] = useState<Array<Array<string>>>([]);
@@ -81,7 +101,7 @@ function App() {
   const [emulatorConnection, setEmulatorConnection] = useState<ConnectionState>(
     {
       connection_status: ConnectionStatus.Disconnected,
-      message: "Emulator Not Found",
+      message: "Connecting…",
     },
   );
 
@@ -106,35 +126,68 @@ function App() {
 
   useWailsEvent<Array<Array<string>>>("emulator:values", setEmulatorValues);
 
+  const selectReader = async (client: EmulatorClient) => {
+    setSwitching(true);
+    setError("");
+    setEmulatorConnection({
+      connection_status: ConnectionStatus.Reconnecting,
+      message: "Connecting…",
+    });
+    try {
+      await SetEmulatorClient(client);
+      setSelectedClient(client);
+      try {
+        localStorage.setItem(readerKey, client);
+      } catch {
+        // Storage is optional in embedded webviews.
+      }
+    } catch (err) {
+      setEmulatorConnection({
+        connection_status: ConnectionStatus.Disconnected,
+        message: String(err),
+      });
+    } finally {
+      setSwitching(false);
+    }
+  };
+
   useEffect(() => {
     let mounted = true;
-
-    (async () => {
-      try {
-        const [result, env] = await Promise.all([
-          GetFactProviders(),
-          Environment(),
-        ]);
-
-        if (mounted) {
-          setProviders(result);
-          setIsLinux(env.platform === "linux");
-        }
-      } catch (err) {
-        console.error(err);
-      }
-    })();
-
+    Environment().then(
+      (env) => {
+        if (!mounted) return;
+        const linux = env.platform === "linux";
+        setIsLinux(linux);
+        void selectReader(savedReader(linux));
+      },
+      () => {
+        if (mounted) void selectReader(EmulatorClient.RetroArch);
+      },
+    );
+    GetFactProviders().then(
+      (providers) => {
+        if (mounted) setProviders(providers);
+      },
+      (err) => {
+        if (mounted) setError(String(err));
+      },
+    );
     return () => {
       mounted = false;
     };
   }, []);
 
   const changeProvider = async (e: ChangeEvent<HTMLSelectElement>) => {
+    const path = e.target.value;
+    setLoadingPlan(true);
+    setError("");
     try {
-      await SetReadPlan(e.target.value);
+      await SetReadPlan(path);
+      setProviderPath(path);
     } catch (err) {
-      console.error(err);
+      setError(String(err));
+    } finally {
+      setLoadingPlan(false);
     }
   };
 
@@ -155,30 +208,29 @@ function App() {
     <div id="App">
       <div style={{ marginTop: "10px", marginBottom: "10px" }}>
         <select
+          aria-label="Memory reader"
+          disabled={switching}
           value={selectedClient}
-          onChange={async (e) => {
-            const client = e.target.value as EmulatorClient;
-
-            if (client === selectedClient) {
-              return;
-            }
-
-            setSelectedClient(client);
-            await SetEmulatorClient(client);
-          }}
+          onChange={(e) => void selectReader(e.target.value as EmulatorClient)}
         >
           <option value={EmulatorClient.RetroArch}>RetroArch</option>
           <option value={EmulatorClient.NWA}>NWA</option>
-          <option value={EmulatorClient.QUSB2SNES}>QUSB2SNES</option>
+          <option value={EmulatorClient.QUSB2SNES}>QUsb2Snes</option>
           {isLinux && (
             <option value={EmulatorClient.LinuxMem}>Linux-Proton</option>
           )}
         </select>
       </div>
       <div>
-        <select onChange={changeProvider}>
-          <option value="">Select a Fact Provider</option>
-          <option value="">---</option>
+        <select
+          aria-label="Fact provider"
+          value={providerPath}
+          disabled={loadingPlan}
+          onChange={changeProvider}
+        >
+          <option value="" disabled>
+            Select a Fact Provider
+          </option>
           {providers.map((provider: Provider) => (
             <option key={provider.FilePath} value={provider.FilePath}>
               {provider.Name}
@@ -187,6 +239,7 @@ function App() {
         </select>
       </div>
 
+      {error && <div role="alert">{error}</div>}
       <div style={{ marginTop: "20px" }}>
         <button
           onClick={async () => {
@@ -208,6 +261,7 @@ function App() {
           justifyContent: "center",
           marginTop: "20px",
         }}
+        role="status"
         className="status"
       >
         <table>
