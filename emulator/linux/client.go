@@ -37,7 +37,7 @@ func (c *Client) SetReadPlan(plan *emulator.ReadPlan) {
 	c.m.Lock()
 	defer c.m.Unlock()
 	if c.plan != plan {
-		c.close()
+		_ = c.close()
 		c.plan = plan
 		c.lastError = ""
 	}
@@ -133,7 +133,7 @@ func attach(plan *emulator.ReadPlan) (*process, error) {
 	if needsBase {
 		p.base, err = p.gameBase(plan, maps)
 		if err != nil {
-			p.mem.Close()
+			_ = p.mem.Close()
 			return nil, err
 		}
 	}
@@ -206,7 +206,7 @@ func (c *Client) GetValues(plan *emulator.CompiledReadPlan) ([]emulator.Value, e
 			if err != nil {
 				// Linux returns EOF on the old mem descriptor after exit or exec.
 				if errors.Is(err, io.EOF) {
-					c.close()
+					_ = c.close()
 					return nil, emulator.ErrGameNotLoaded
 				}
 				return nil, fmt.Errorf("read %s: %w", w.Name, err)

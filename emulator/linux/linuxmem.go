@@ -62,7 +62,7 @@ func pointerSize(dir string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer exe.Close()
+	defer func() { _ = exe.Close() }()
 	if exe.Class == elf.ELFCLASS32 {
 		return 4, nil
 	}

@@ -155,7 +155,7 @@ func (p *process) indexTree(idx *treeIndex) error {
 		}
 		seen[node] = true
 		if len(seen) > 65536 {
-			return fmt.Errorf("Mono tree node limit exceeded")
+			return fmt.Errorf("mono tree node limit exceeded")
 		}
 		vt, err := p.readPtr(node)
 		if err != nil {
