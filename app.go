@@ -45,6 +45,7 @@ type App struct {
 	osConnectionCh   chan bool
 
 	readPlan     *emulator.ReadPlan
+	planChanged  chan struct{}
 	memoryReader emulator.MemoryReader
 
 	processingEngine *processing.Engine
@@ -68,6 +69,7 @@ func NewApp(
 
 	return &App{
 		factFinderFolder:   factFinderFolder,
+		planChanged:        make(chan struct{}),
 		retroarch:          retroarchClient,
 		nwa:                nwaClient,
 		qusb2snes:          qusb2snesClient,
@@ -195,9 +197,6 @@ func (a *App) SetReadPlan(path string) error {
 	if err != nil {
 		return err
 	}
-	if rp.ReadInterval <= 0 {
-		return fmt.Errorf("ReadInterval must be positive")
-	}
 
 	a.m.Lock()
 	defer a.m.Unlock()
@@ -206,6 +205,11 @@ func (a *App) SetReadPlan(path string) error {
 		return err
 	}
 	a.readPlan = rp
+	// Wake the poller even if the previous plan reads very infrequently.
+	if a.planChanged != nil {
+		close(a.planChanged)
+	}
+	a.planChanged = make(chan struct{})
 
 	log.Info("loaded lua factbuilder: %s", luaFile)
 
@@ -258,7 +262,10 @@ func (a *App) poll(ctx context.Context, reader emulator.MemoryReader, emit func(
 	}
 	defer clearDisplay()
 	var active *emulator.ReadPlan
+	var planChanged <-chan struct{}
 	var compiled *emulator.CompiledReadPlan
+	var period time.Duration
+	var frameStart time.Time
 	_, isProcess := reader.(*linuxmem.Client)
 	base := 16
 	if isProcess {
@@ -283,15 +290,19 @@ func (a *App) poll(ctx context.Context, reader emulator.MemoryReader, emit func(
 		case <-ctx.Done():
 			return
 		case <-timer.C:
+		case <-planChanged:
 		}
 
 		a.m.RLock()
 		plan := a.readPlan
+		planChanged = a.planChanged
 		a.m.RUnlock()
 		if plan != active {
 			clearDisplay()
 			// Process discovery needs the plan before the first connection.
 			compiled = reader.CompileReadPlan(plan)
+			period = plan.PollInterval()
+			frameStart = time.Time{}
 			active = plan
 		}
 
@@ -310,7 +321,16 @@ func (a *App) poll(ctx context.Context, reader emulator.MemoryReader, emit func(
 			timer.Reset(250 * time.Millisecond)
 			continue
 		}
-		timer.Reset(time.Duration(plan.ReadInterval) * time.Millisecond)
+		delay := period
+		if plan.FPS > 0 {
+			// Anchor reads to the first sample. Skip missed frames instead of
+			// accumulating scheduling delays or replaying stale ticks.
+			if frameStart.IsZero() {
+				frameStart = time.Now()
+			}
+			delay -= time.Since(frameStart) % period
+		}
+		timer.Reset(delay)
 		values, err := reader.GetValues(compiled)
 		if ctx.Err() != nil {
 			// Discard a sample that arrived while switching readers.

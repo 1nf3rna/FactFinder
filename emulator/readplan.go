@@ -4,8 +4,10 @@ import (
 	"FactFinder/logger"
 	"fmt"
 	"io"
+	"math"
 	"strconv"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -210,10 +212,30 @@ type ReadPlan struct {
 	Name             string     `yaml:"Name"`
 	ProcessName      string     `yaml:"ProcessName,omitempty"`
 	ProcessSignature Signature  `yaml:",inline"`
-	ReadInterval     int64      `yaml:"ReadInterval"`
+	ReadInterval     int64      `yaml:"ReadInterval,omitempty"`
+	FPS              float64    `yaml:"FPS,omitempty"`
 	HiROM            bool       `yaml:"HiROM"`
 	Watches          []ReadSpec `yaml:"Watches"`
 	Platform         string     `yaml:"Platform"`
+}
+
+// PollInterval returns the period between reads, keeping fractional frame
+// times to nanosecond precision. Invalid timing settings return zero.
+func (rp *ReadPlan) PollInterval() time.Duration {
+	if rp.FPS != 0 {
+		if rp.ReadInterval != 0 || !(rp.FPS > 0 && rp.FPS <= float64(time.Second)) {
+			return 0
+		}
+		ns := math.Round(float64(time.Second) / rp.FPS)
+		if ns >= float64(math.MaxInt64) {
+			return 0
+		}
+		return time.Duration(ns)
+	}
+	if rp.ReadInterval <= 0 || rp.ReadInterval > math.MaxInt64/int64(time.Millisecond) {
+		return 0
+	}
+	return time.Duration(rp.ReadInterval) * time.Millisecond
 }
 
 func NewReadPlan(reader io.Reader) (*ReadPlan, error) {
@@ -230,11 +252,14 @@ func NewReadPlan(reader io.Reader) (*ReadPlan, error) {
 		return nil, err
 	}
 
-	log.Info("loaded readplan: %s (%d watches, interval=%dms)",
-		rp.Name,
-		len(rp.Watches),
-		rp.ReadInterval,
-	)
+	if rp.FPS != 0 && rp.ReadInterval != 0 {
+		return nil, fmt.Errorf("choose either FPS or ReadInterval, not both")
+	}
+	period := rp.PollInterval()
+	if period == 0 {
+		return nil, fmt.Errorf("set a positive FPS or ReadInterval (milliseconds) within timer range")
+	}
+	log.Info("loaded readplan: %s (%d watches, interval=%s)", rp.Name, len(rp.Watches), period)
 
 	if rp.PointerSize != 0 && rp.PointerSize != 4 && rp.PointerSize != 8 {
 		return nil, fmt.Errorf("PointerSize must be 4 or 8")
