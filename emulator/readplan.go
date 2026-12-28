@@ -28,6 +28,8 @@ type MergedRegion struct {
 }
 
 type CompiledReadPlan struct {
+	Buffer         []byte
+	watchCount     int
 	Regions        []MergedRegion
 	PointerWatches []ReadSpec
 }
@@ -269,6 +271,16 @@ func NewReadPlan(reader io.Reader) (*ReadPlan, error) {
 				}
 			}
 			seen[w.Name] = w.Type
+		}
+		if rp.ProcessName == "" {
+			switch w.Size() {
+			case 1, 2, 4, 8:
+			default:
+				return nil, fmt.Errorf("invalid size or type for watch %q (%s)", w.Name, w.Type)
+			}
+			if w.SizeOverride < 0 || w.Address < 0 || w.Bank == ProcessMemory {
+				return nil, fmt.Errorf("invalid emulator watch %q", w.Name)
+			}
 		}
 		if rp.Watches[i].Bank == "" {
 			log.Debug("defaulting bank for watch %s (platform=%s)",
